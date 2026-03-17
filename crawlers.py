@@ -119,12 +119,14 @@ def crawl_algumon():
         return pd.DataFrame()
 
 
+_PC_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
 @st.cache_data(ttl=600)
 def crawl_ppomppu():
     """뽐뿌 장터 크롤링"""
     try:
         url = "https://www.ppomppu.co.kr/zboard/zboard.php?id=pmarket"
-        session = _new_session({"User-Agent": _ua.random})
+        session = _new_session({"User-Agent": _PC_UA})
         ppomppu_data = []
 
         response = session.get(url, timeout=10)
