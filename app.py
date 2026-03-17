@@ -1,6 +1,5 @@
 from datetime import datetime
 import streamlit as st
-import streamlit.components.v1 as components
 from crawlers import crawl_ppomppu, crawl_algumon, crawl_naver_cafe, crawl_naver_cafe_30786704
 from crawlers import extract_detail_info, refine_text_for_sns
 from card_generator import generate_card_news
@@ -230,8 +229,8 @@ if "cn_image_url" not in st.session_state:
     st.session_state.cn_image_url = ""
 if "cn_card_bytes" not in st.session_state:
     st.session_state.cn_card_bytes = None
-if "active_tab" not in st.session_state:
-    st.session_state.active_tab = 0
+if "cn_goto_card_tab" not in st.session_state:
+    st.session_state.cn_goto_card_tab = False
 if "cn_show_result" not in st.session_state:
     st.session_state.cn_show_result = False
 if "cn_raw_title" not in st.session_state:
@@ -303,25 +302,10 @@ if fetch_all:
 
 # 탭
 tab_labels = [f"{t['icon']} {t['name']}" for t in TABS_CONFIG] + ["✨ 카드뉴스"]
-tabs = st.tabs(tab_labels)
-
-# 카드뉴스 탭으로 자동 이동 (components.html로 JS 실행)
-if st.session_state.active_tab == len(TABS_CONFIG):
-    st.session_state.active_tab = 0
-    components.html("""
-    <script>
-    (function() {
-        // 부모 프레임의 탭 버튼 중 '카드뉴스' 텍스트 포함된 것을 클릭
-        const tabs = window.parent.document.querySelectorAll('[data-baseweb="tab"]');
-        for (const tab of tabs) {
-            if (tab.innerText.includes('카드뉴스')) {
-                tab.click();
-                break;
-            }
-        }
-    })();
-    </script>
-    """, height=0)
+_default_tab = len(TABS_CONFIG) if st.session_state.get("cn_goto_card_tab") else 0
+if st.session_state.get("cn_goto_card_tab"):
+    st.session_state.cn_goto_card_tab = False
+tabs = st.tabs(tab_labels, default=_default_tab)
 
 for tab_ui, tab_cfg in zip(tabs[:-1], TABS_CONFIG):
     with tab_ui:
@@ -379,7 +363,7 @@ for tab_ui, tab_cfg in zip(tabs[:-1], TABS_CONFIG):
                             st.session_state.cn_text = {"main_copy": "", "sub_copy": "", "price": ""}
                             st.session_state.cn_card_bytes = None
                             st.session_state.cn_show_result = False
-                            st.session_state.active_tab = len(TABS_CONFIG)
+                            st.session_state.cn_goto_card_tab = True
                             st.rerun()
 
 # ── 결과 카드 CSS ─────────────────────────────────────────
@@ -520,8 +504,6 @@ with tabs[-1]:
             main_copy = st.text_input("메인 카피", key="main_copy_input")
             sub_copy  = st.text_input("서브 카피", key="sub_copy_input")
             price     = st.text_input("가격",      key="price_input")
-
-            st.session_state.active_tab = 0
 
             generate_btn = st.button("카드뉴스 생성", type="primary", key="generate_btn", use_container_width=True)
 

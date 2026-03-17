@@ -31,11 +31,16 @@ def _get_gemini_client() -> genai.Client:
     return _gemini_client
 
 # ─── Gemini Rate Limit 설정 ───────────────────────────────
-_GEMINI_RPM_LIMIT   = 15    # 분당 최대 호출 수 (무료 티어)
-_GEMINI_RPD_LIMIT   = 1500  # 일일 최대 호출 수 (무료 티어)
+_GEMINI_RPM_LIMIT = 15    # 분당 최대 호출 수 (무료 티어)
+_GEMINI_RPD_LIMIT = 1500  # 일일 최대 호출 수 (무료 티어)
+_RATE_LIMIT_KEY   = "_gemini_call_log"
 
-# 호출 이력: {"minute": [timestamp, ...], "day": [timestamp, ...]}
-_gemini_call_log: dict[str, list] = {"minute": [], "day": []}
+
+def _get_call_log() -> dict[str, list]:
+    """session_state에서 호출 이력을 가져온다. 없으면 초기화."""
+    if _RATE_LIMIT_KEY not in st.session_state:
+        st.session_state[_RATE_LIMIT_KEY] = {"minute": [], "day": []}
+    return st.session_state[_RATE_LIMIT_KEY]
 
 
 def _check_gemini_rate_limit() -> tuple[bool, str]:
@@ -46,19 +51,18 @@ def _check_gemini_rate_limit() -> tuple[bool, str]:
         (False, 안내 메시지) → 제한 초과
     """
     now = time.time()
+    log = _get_call_log()
 
     # 만료된 타임스탬프 정리
-    _gemini_call_log["minute"] = [t for t in _gemini_call_log["minute"] if now - t < 60]
-    _gemini_call_log["day"]    = [t for t in _gemini_call_log["day"]    if now - t < 86400]
+    log["minute"] = [t for t in log["minute"] if now - t < 60]
+    log["day"]    = [t for t in log["day"]    if now - t < 86400]
 
-    if len(_gemini_call_log["minute"]) >= _GEMINI_RPM_LIMIT:
-        oldest = _gemini_call_log["minute"][0]
-        wait   = int(60 - (now - oldest)) + 1
+    if len(log["minute"]) >= _GEMINI_RPM_LIMIT:
+        wait = int(60 - (now - log["minute"][0])) + 1
         return False, f"분당 호출 한도({_GEMINI_RPM_LIMIT}회)에 도달했습니다. {wait}초 후 다시 시도해 주세요."
 
-    if len(_gemini_call_log["day"]) >= _GEMINI_RPD_LIMIT:
-        oldest = _gemini_call_log["day"][0]
-        wait_h = int((86400 - (now - oldest)) / 3600) + 1
+    if len(log["day"]) >= _GEMINI_RPD_LIMIT:
+        wait_h = int((86400 - (now - log["day"][0])) / 3600) + 1
         return False, f"일일 호출 한도({_GEMINI_RPD_LIMIT}회)에 도달했습니다. 약 {wait_h}시간 후 초기화됩니다."
 
     return True, ""
@@ -67,8 +71,9 @@ def _check_gemini_rate_limit() -> tuple[bool, str]:
 def _record_gemini_call() -> None:
     """호출 성공 시 타임스탬프를 기록한다."""
     now = time.time()
-    _gemini_call_log["minute"].append(now)
-    _gemini_call_log["day"].append(now)
+    log = _get_call_log()
+    log["minute"].append(now)
+    log["day"].append(now)
 
 _BROWSER_HEADERS = {
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
