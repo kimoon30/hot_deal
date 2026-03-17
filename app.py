@@ -1,5 +1,9 @@
+from datetime import datetime
 import streamlit as st
+import streamlit.components.v1 as components
 from crawlers import crawl_ppomppu, crawl_algumon, crawl_naver_cafe, crawl_naver_cafe_30786704
+from crawlers import extract_detail_info, refine_text_for_sns
+from card_generator import generate_card_news
 
 st.set_page_config(
     page_title="핫딜 레이더",
@@ -216,6 +220,22 @@ if "data" not in st.session_state:
     st.session_state.data = {t["key"]: None for t in TABS_CONFIG}
 if "last_updated" not in st.session_state:
     st.session_state.last_updated = None
+if "cn_pending_url" not in st.session_state:
+    st.session_state.cn_pending_url = None   # 핫딜 탭 → 카드뉴스 탭 연계용
+if "cn_auto_extract" not in st.session_state:
+    st.session_state.cn_auto_extract = False  # 자동 추출 트리거 플래그
+if "cn_text" not in st.session_state:
+    st.session_state.cn_text = {"main_copy": "", "sub_copy": "", "price": ""}
+if "cn_image_url" not in st.session_state:
+    st.session_state.cn_image_url = ""
+if "cn_card_bytes" not in st.session_state:
+    st.session_state.cn_card_bytes = None
+if "active_tab" not in st.session_state:
+    st.session_state.active_tab = 0
+if "cn_show_result" not in st.session_state:
+    st.session_state.cn_show_result = False
+if "cn_raw_title" not in st.session_state:
+    st.session_state.cn_raw_title = ""
 
 # ── 사이드바 ─────────────────────────────────────────
 with st.sidebar:
@@ -278,15 +298,32 @@ if fetch_all:
     progress.progress(1.0, text="완료!")
     progress.empty()
 
-    from datetime import datetime
     st.session_state.last_updated = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     st.rerun()
 
 # 탭
-tab_labels = [f"{t['icon']} {t['name']}" for t in TABS_CONFIG]
+tab_labels = [f"{t['icon']} {t['name']}" for t in TABS_CONFIG] + ["✨ 카드뉴스"]
 tabs = st.tabs(tab_labels)
 
-for tab_ui, tab_cfg in zip(tabs, TABS_CONFIG):
+# 카드뉴스 탭으로 자동 이동 (components.html로 JS 실행)
+if st.session_state.active_tab == len(TABS_CONFIG):
+    st.session_state.active_tab = 0
+    components.html("""
+    <script>
+    (function() {
+        // 부모 프레임의 탭 버튼 중 '카드뉴스' 텍스트 포함된 것을 클릭
+        const tabs = window.parent.document.querySelectorAll('[data-baseweb="tab"]');
+        for (const tab of tabs) {
+            if (tab.innerText.includes('카드뉴스')) {
+                tab.click();
+                break;
+            }
+        }
+    })();
+    </script>
+    """, height=0)
+
+for tab_ui, tab_cfg in zip(tabs[:-1], TABS_CONFIG):
     with tab_ui:
         df = st.session_state.data[tab_cfg["key"]]
 
@@ -297,7 +334,7 @@ for tab_ui, tab_cfg in zip(tabs, TABS_CONFIG):
         else:
             col_left, col_right = st.columns([6, 1])
             with col_left:
-                st.caption(f"총 {len(df)}건")
+                st.caption(f"총 {len(df)}건 · 행을 선택하면 카드뉴스로 보낼 수 있습니다.")
             with col_right:
                 if st.button("새로고침", key=f"refresh_{tab_cfg['key']}", type="secondary"):
                     tab_cfg["fn"].clear()
@@ -307,9 +344,217 @@ for tab_ui, tab_cfg in zip(tabs, TABS_CONFIG):
             link_cols = [c for c in df.columns if "링크" in c]
             col_cfg = {c: st.column_config.LinkColumn(c, display_text="바로가기 →") for c in link_cols}
 
-            st.dataframe(
+            selection = st.dataframe(
                 df,
                 width="stretch",
                 hide_index=True,
                 column_config=col_cfg,
+                on_select="rerun",
+                selection_mode="single-row",
+                key=f"df_{tab_cfg['key']}",
+            )
+
+            # 행 선택 시 하단에 액션 바 표시
+            selected_rows = selection.selection.rows
+            if selected_rows:
+                row_idx = selected_rows[0]
+                row = df.iloc[row_idx]
+                selected_link = row.get("링크") if "링크" in df.columns else None
+                selected_title = row.get("제목", "")
+
+                st.markdown("---")
+                ac_left, ac_right = st.columns([5, 1])
+                with ac_left:
+                    st.markdown(
+                        f'<p style="font-size:0.85rem;color:#3f3f46;margin:0;">'
+                        f'<b>선택됨:</b> {selected_title[:40]}{"…" if len(selected_title) > 40 else ""}</p>',
+                        unsafe_allow_html=True,
+                    )
+                with ac_right:
+                    if st.button("카드뉴스 만들기 →", key=f"to_card_{tab_cfg['key']}", type="primary"):
+                        if selected_link:
+                            st.session_state.cn_pending_url = selected_link
+                            st.session_state.cn_raw_title = selected_title  # 제목 전달
+                            st.session_state.cn_auto_extract = True
+                            st.session_state.cn_text = {"main_copy": "", "sub_copy": "", "price": ""}
+                            st.session_state.cn_card_bytes = None
+                            st.session_state.cn_show_result = False
+                            st.session_state.active_tab = len(TABS_CONFIG)
+                            st.rerun()
+
+# ── 결과 카드 CSS ─────────────────────────────────────────
+st.markdown("""
+<style>
+.result-card {
+    background: #fafafa;
+    border: 1px solid #e4e4e7;
+    border-radius: 12px;
+    padding: 1.25rem;
+    margin-top: 0.5rem;
+}
+.result-label {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: #71717a;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: 2px;
+}
+.result-value {
+    font-size: 1rem;
+    font-weight: 600;
+    color: #09090b;
+    margin-bottom: 0.75rem;
+}
+.result-price {
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: #e11d48;
+    margin: 0;
+}
+</style>
+""", unsafe_allow_html=True)
+
+# ── 카드뉴스 탭 ───────────────────────────────────────────
+with tabs[-1]:
+    # ── 결과 화면 ──────────────────────────────────────────
+    if st.session_state.cn_show_result and st.session_state.cn_card_bytes:
+        st.markdown('<p style="font-size:1rem;font-weight:600;margin-bottom:1rem;">생성 완료</p>', unsafe_allow_html=True)
+
+        res_img, res_info = st.columns([1, 1], gap="large")
+        with res_img:
+            st.image(st.session_state.cn_card_bytes, use_container_width=True)
+            st.download_button(
+                label="이미지 다운로드",
+                data=st.session_state.cn_card_bytes,
+                file_name="card_news.png",
+                mime="image/png",
+                use_container_width=True,
+            )
+        with res_info:
+            t = st.session_state.cn_text
+            st.markdown(f"""
+            <div class="result-card">
+                <p class="result-label">메인 카피</p>
+                <p class="result-value">{t.get("main_copy","")}</p>
+                <p class="result-label">서브 카피</p>
+                <p class="result-value">{t.get("sub_copy","")}</p>
+                <p class="result-label">가격</p>
+                <p class="result-price">{t.get("price","—")}</p>
+            </div>
+            """, unsafe_allow_html=True)
+            st.markdown("<br>", unsafe_allow_html=True)
+            if st.button("다시 만들기", type="secondary", use_container_width=True):
+                st.session_state.cn_show_result = False
+                st.session_state.cn_card_bytes = None
+                st.rerun()
+
+    # ── 편집 화면 ──────────────────────────────────────────
+    else:
+        st.markdown('<p style="font-size:1rem;font-weight:600;margin-bottom:4px;">카드뉴스 자동 생성</p>', unsafe_allow_html=True)
+        st.markdown('<p style="font-size:0.825rem;color:#71717a;margin-bottom:1.25rem;">핫딜 탭에서 게시글을 선택하거나, URL을 직접 입력하세요.</p>', unsafe_allow_html=True)
+
+        col_input, col_preview = st.columns([1, 1], gap="large")
+
+        with col_input:
+            pending_url = st.session_state.cn_pending_url or ""
+            if pending_url and st.session_state.get("cn_url_input", "") != pending_url:
+                st.session_state["cn_url_input"] = pending_url
+            url_input = st.text_input(
+                "핫딜 URL",
+                placeholder="https://www.ppomppu.co.kr/...",
+                label_visibility="collapsed",
+                key="cn_url_input",
+            )
+
+            extract_btn = st.button("정보 추출", type="secondary", key="extract_btn")
+
+            auto_extract = st.session_state.cn_auto_extract
+            if auto_extract:
+                st.session_state.cn_auto_extract = False
+
+            if (extract_btn and url_input) or (auto_extract and pending_url):
+                target_url = url_input if url_input else pending_url
+                st.session_state.cn_pending_url = None
+
+                _extract_ok = False
+                with st.status("정보 수집 중...", expanded=True) as status:
+                    st.write("상품 페이지 접속 중...")
+                    detail = extract_detail_info(target_url)
+                    st.write("Gemini로 카피 생성 중...")
+                    try:
+                        raw_title = st.session_state.cn_raw_title or target_url
+                        text = refine_text_for_sns(raw_title, detail.get("price", ""))
+                    except RuntimeError as e:
+                        status.update(label="한도 초과", state="error")
+                        st.warning(str(e), icon="⏳")
+                        text = None
+
+                    if text:
+                        st.session_state.cn_image_url = detail.get("image_url", "") or ""
+                        _new_text = {
+                            "main_copy": text.get("main_copy", ""),
+                            "sub_copy":  text.get("sub_copy", ""),
+                            "price":     detail.get("price", "") or "",
+                        }
+                        st.session_state.cn_text = _new_text
+                        # widget key 직접 업데이트 (st.text_input key가 있으면 value= 파라미터가 무시됨)
+                        st.session_state["main_copy_input"] = _new_text["main_copy"]
+                        st.session_state["sub_copy_input"]  = _new_text["sub_copy"]
+                        st.session_state["price_input"]     = _new_text["price"]
+                        st.session_state.cn_card_bytes = None
+                        status.update(label="완료", state="complete", expanded=False)
+                        _extract_ok = True
+
+                if _extract_ok:
+                    st.rerun()
+
+            st.markdown('<p style="font-size:0.8rem;font-weight:600;color:#3f3f46;margin-top:1rem;margin-bottom:6px;">텍스트 편집</p>', unsafe_allow_html=True)
+            # key가 없을 때만 cn_text로 초기화 (추출 후 set한 값은 그대로 유지)
+            if "main_copy_input" not in st.session_state:
+                st.session_state["main_copy_input"] = st.session_state.cn_text["main_copy"]
+            if "sub_copy_input" not in st.session_state:
+                st.session_state["sub_copy_input"] = st.session_state.cn_text["sub_copy"]
+            if "price_input" not in st.session_state:
+                st.session_state["price_input"] = st.session_state.cn_text["price"]
+            main_copy = st.text_input("메인 카피", key="main_copy_input")
+            sub_copy  = st.text_input("서브 카피", key="sub_copy_input")
+            price     = st.text_input("가격",      key="price_input")
+
+            st.session_state.active_tab = 0
+
+            generate_btn = st.button("카드뉴스 생성", type="primary", key="generate_btn", use_container_width=True)
+
+            if generate_btn:
+                text_data = {"main_copy": main_copy, "sub_copy": sub_copy, "price": price}
+                st.session_state.cn_text = text_data
+                _generate_ok = False
+                with st.status("카드뉴스 생성 중...", expanded=True) as status:
+                    st.write("이미지 합성 중...")
+                    result_path = generate_card_news(
+                        bg_path="./assets/template.png",
+                        product_image_url=st.session_state.cn_image_url,
+                        text_data=text_data,
+                    )
+                    if result_path:
+                        with open(result_path, "rb") as f:
+                            st.session_state.cn_card_bytes = f.read()
+                        st.session_state.cn_show_result = True
+                        status.update(label="생성 완료!", state="complete", expanded=False)
+                        _generate_ok = True
+                    else:
+                        status.update(label="생성 실패", state="error")
+                        st.error("카드뉴스 생성에 실패했습니다.")
+
+                if _generate_ok:
+                    st.rerun()
+
+        with col_preview:
+            st.markdown('<p style="font-size:0.8rem;font-weight:600;color:#3f3f46;margin-bottom:6px;">미리보기</p>', unsafe_allow_html=True)
+            st.markdown(
+                '<div style="aspect-ratio:1/1;background:#fafafa;border:1px dashed #e4e4e7;'
+                'border-radius:8px;display:flex;align-items:center;justify-content:center;">'
+                '<p style="color:#a1a1aa;font-size:0.85rem;">생성 후 여기에 표시됩니다</p>'
+                '</div>',
+                unsafe_allow_html=True,
             )

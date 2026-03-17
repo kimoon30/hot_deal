@@ -1,0 +1,8 @@
+streamlit
+requests
+beautifulsoup4
+fake-useragent
+python-dotenv
+google-genai
+pandas
+Pillow
