@@ -38,6 +38,21 @@ for key, default in _DEFAULTS.items():
         st.session_state[key] = default
 
 
+_LABEL_STYLE = (
+    'font-size:0.72rem;font-weight:600;color:#71717a;'
+    'text-transform:uppercase;letter-spacing:0.05em;margin-bottom:2px;'
+)
+
+def _img_placeholder(msg: str) -> None:
+    """이미지 없음/실패 시 표시할 placeholder."""
+    st.markdown(
+        f'<div style="padding:1rem;background:#fafafa;border:1px dashed #e4e4e7;'
+        f'border-radius:8px;text-align:center;">'
+        f'<p style="color:#a1a1aa;font-size:0.85rem;">{msg}</p></div>',
+        unsafe_allow_html=True,
+    )
+
+
 # ── 헬퍼 함수 ────────────────────────────────────────────
 
 def _add_rows_to_basket(df, selected_rows: list, source_name: str) -> None:
@@ -357,19 +372,9 @@ with tabs[-1]:
                         try:
                             st.image(imgs[idx - 1], use_container_width=True)
                         except Exception:
-                            st.markdown(
-                                '<div style="padding:1rem;background:#fafafa;border:1px dashed #e4e4e7;'
-                                'border-radius:8px;text-align:center;">'
-                                '<p style="color:#a1a1aa;font-size:0.85rem;">이미지 로딩 실패</p></div>',
-                                unsafe_allow_html=True,
-                            )
+                            _img_placeholder("이미지 로딩 실패")
                     else:
-                        st.markdown(
-                            '<div style="padding:1rem;background:#fafafa;border:1px dashed #e4e4e7;'
-                            'border-radius:8px;text-align:center;">'
-                            '<p style="color:#a1a1aa;font-size:0.85rem;">이미지 없음</p></div>',
-                            unsafe_allow_html=True,
-                        )
+                        _img_placeholder("이미지 없음")
                     if r.get("price"):
                         st.markdown(
                             f'<p style="font-size:1.1rem;font-weight:700;color:#e11d48;'
@@ -378,10 +383,6 @@ with tabs[-1]:
                         )
 
                 with col_text:
-                    _LABEL_STYLE = (
-                        'font-size:0.72rem;font-weight:600;color:#71717a;'
-                        'text-transform:uppercase;letter-spacing:0.05em;margin-bottom:2px;'
-                    )
                     st.markdown(f'<p style="{_LABEL_STYLE}">메인 카피</p>', unsafe_allow_html=True)
                     st.code(r["main_copy"], language=None)
 
