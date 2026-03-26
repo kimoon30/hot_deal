@@ -94,6 +94,28 @@ def _generate_content(items: list[dict]) -> list[dict]:
     return results
 
 
+@st.dialog("콘텐츠 생성")
+def _generate_dialog():
+    """바로 생성 → 로딩 팝업 → 완료 팝업 → 확인하러 가기 버튼."""
+    pending = st.session_state._cn_pending_items
+    if pending:
+        items = pending[:10]
+        st.session_state._cn_pending_items = []
+        st.session_state.cn_content_results = _generate_content(items)
+
+    # 생성 완료 상태
+    n = len(st.session_state.cn_content_results)
+    if n:
+        st.success(f"{n}건의 콘텐츠가 생성되었습니다!")
+        if st.button("확인하러 가기 →", type="primary", use_container_width=True):
+            st.session_state.cn_goto_card_tab = True
+            st.rerun()
+    else:
+        st.error("콘텐츠 생성에 실패했습니다.")
+        if st.button("닫기", use_container_width=True):
+            st.rerun()
+
+
 # ── 사이드바 ─────────────────────────────────────────────
 with st.sidebar:
     st.markdown("#### 핫딜 레이더")
@@ -170,10 +192,10 @@ if fetch_all:
 
 # ── 탭 ──────────────────────────────────────────────────
 tab_labels = [f"{t['icon']} {t['name']}" for t in TABS_CONFIG] + ["✨ 카드뉴스"]
-_default_tab = "✨ 카드뉴스" if st.session_state.get("cn_goto_card_tab") else tab_labels[0]
 if st.session_state.get("cn_goto_card_tab"):
     st.session_state.cn_goto_card_tab = False
-tabs = st.tabs(tab_labels, default=_default_tab)
+    st.session_state["main_tabs"] = "✨ 카드뉴스"
+tabs = st.tabs(tab_labels, key="main_tabs", on_change="rerun")
 
 # ── 핫딜 탭 ─────────────────────────────────────────────
 for tab_ui, tab_cfg in zip(tabs[:-1], TABS_CONFIG):
@@ -237,8 +259,8 @@ for tab_ui, tab_cfg in zip(tabs[:-1], TABS_CONFIG):
                     if st.session_state.cn_basket:
                         st.session_state._cn_pending_items = st.session_state.cn_basket[:10]
                         st.session_state.cn_basket = []
-                        st.session_state.cn_goto_card_tab = True
-                        st.rerun()
+                        st.session_state.cn_content_results = []
+                        _generate_dialog()
 
 
 # ── 카드뉴스 콘텐츠 탭 ──────────────────────────────────
@@ -281,21 +303,14 @@ with tabs[-1]:
             if st.button("콘텐츠 생성", type="primary", key="basket_generate", use_container_width=True):
                 st.session_state._cn_pending_items = basket[:10]
                 st.session_state.cn_basket = []
-                st.rerun()
+                st.session_state.cn_content_results = []
+                _generate_dialog()
         with basket_actions[1]:
             if st.button("전체 삭제", type="secondary", key="basket_clear", use_container_width=True):
                 st.session_state.cn_basket = []
                 st.rerun()
 
         st.markdown("---")
-
-    # ── 대기 중인 항목 자동 처리 ─────────────────────────
-    pending = st.session_state._cn_pending_items
-    if pending:
-        items = pending[:10]
-        st.session_state._cn_pending_items = []
-        st.session_state.cn_content_results = _generate_content(items)
-        st.rerun()
 
     # ── 결과 카드 표시 ───────────────────────────────────
     results = st.session_state.cn_content_results
